@@ -1,0 +1,13 @@
+[project]
+name = "runwatch"
+version = "0.1.0"
+description = "Tray light for jobs Claude Code sessions left running"
+requires-python = ">=3.12"
+dependencies = ["psutil>=6", "pystray>=0.19", "pillow>=10"]
+
+[project.scripts]
+runwatch = "runwatch.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,327 @@
+"""Find long-running processes started by Claude Code sessions.
+
+A Claude Code session is a claude.exe (or the npm CLI under node). Every Bash or
+PowerShell tool call runs inside a wrapper shell that is a direct child of the
+session; anything still alive under those wrappers is a job. MCP servers are the
+other direct children and are ignored, except apps they launch (Godot, Blender).
+Processes whose parent died while their working folder is inside a project root
+are reported as orphans: detached jobs that outlived their shell or session.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import psutil
+
+PROJECT_ROOTS = [
+    Path(r"D:\Projects"),
+    Path.home() / "Documents" / "Projects",
+]
+# Plumbing that never counts as a job on its own.
+SHELLS = {
+    "bash.exe", "sh.exe", "cmd.exe", "pwsh.exe", "powershell.exe", "conhost.exe",
+    "chcp.com", "tail.exe", "tee.exe", "head.exe", "timeout.exe",
+}
+PIPE_TOOLS = {"grep.exe", "sed.exe", "awk.exe", "gawk.exe", "cat.exe", "sort.exe", "uniq.exe",
+              "wc.exe", "xargs.exe", "cut.exe", "tr.exe"}
+MCP_APPS = re.compile(r"godot|blender", re.I)
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Runwatch"
+IGNORE_FILE = CONFIG_DIR / "ignore.txt"
+WRAPPER_MARK = re.compile(r"__claudeCodeScript|claude-[0-9a-f]{4}-cwd")
+BASH_EVAL = re.compile(r"eval '(.*)' < /dev/null", re.S)
+
+
+@dataclass
+class Job:
+    key: str  # stable across scans: root pid + create time
+    root: int  # pid whose tree "Stop" kills
+    label: str
+    project: str
+    session: str
+    kind: str  # "shell", "mcp" or "orphan"
+    started: float
+    pids: list[int] = field(default_factory=list)
+    cpu: float = 0.0
+    mem_mb: float = 0.0
+    cwd: str = ""
+
+    @property
+    def age(self) -> float:
+        return time.time() - self.started
+
+
+def short_path(p: str | None) -> str:
+    if not p:
+        return "?"
+    path = Path(p)
+    for root in PROJECT_ROOTS:
+        try:
+            rel = path.relative_to(root)
+        except ValueError:
+            continue
+        return root.name if rel == Path(".") else str(rel).replace("\\", "/")
+    return path.name or str(path)
+
+
+def ignore_patterns() -> list[str]:
+    try:
+        lines = IGNORE_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
+
+
+def ignored(job: "Job") -> bool:
+    """A job is ignored when any line of ignore.txt is a substring of its label."""
+    return any(pat in job.label for pat in ignore_patterns())
+
+
+def add_ignore(job: "Job") -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with IGNORE_FILE.open("a", encoding="utf-8") as f:
+        f.write(job.label + "\n")
+
+
+def fmt_age(seconds: float) -> str:
+    s = int(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    if s < 86400:
+        return f"{s // 3600}h{s % 3600 // 60:02d}m"
+    return f"{s // 86400}d{s % 86400 // 3600}h"
+
+
+def _bash_label(cmdline: str) -> str | None:
+    m = BASH_EVAL.search(cmdline)
+    if not m:
+        return None
+    cmd = m.group(1).replace("'\"'\"'", "'")
+    cmd = re.sub(r"^((cd|mkdir -p|mkdir) (\"[^\"]*\"|'[^']*'|\S+) && )+", "", cmd)
+    cmd = re.sub(r"^time ", "", cmd)
+    first = cmd.strip().splitlines()[0] if cmd.strip() else cmd
+    return first + (" …" if "\n" in cmd.strip() else "")
+
+
+def _proc_label(info: dict) -> str:
+    cmd = info["cmdline"] or [info["name"]]
+    exe = Path(cmd[0]).name
+    args = " ".join(a if " " not in a else f'"{a}"' for a in cmd[1:])
+    return f"{exe} {args}".strip()
+
+
+class Scanner:
+    def __init__(self) -> None:
+        # pid -> static details plus the Process object, which must persist
+        # across scans for cpu_percent deltas.
+        self._static: dict[int, dict] = {}
+        self._self = os.getpid()
+
+    def _snapshot(self) -> dict[int, dict]:
+        # Process.ppid() and create_time() on Windows each take a full system
+        # snapshot, which makes a naive scan take ~15s. Read the parent map once,
+        # and fetch a process's static details only the first time we see it.
+        # A cached entry is reused while the pid keeps the same parent, which
+        # catches pid reuse in practice.
+        ppids = psutil._psplatform.ppid_map()  # type: ignore[attr-defined]
+        infos: dict[int, dict] = {}
+        for pid, ppid in ppids.items():
+            info = self._static.get(pid)
+            if info is None or info["ppid"] != ppid:
+                try:
+                    p = psutil.Process(pid)
+                    with p.oneshot():
+                        info = {
+                            "pid": pid, "ppid": ppid, "proc": p,
+                            "name": p.name().lower(),
+                            "create_time": p.create_time(),
+                        }
+                        try:
+                            info["exe"] = p.exe()
+                            info["cmdline"] = p.cmdline()
+                        except psutil.Error:
+                            info["exe"], info["cmdline"] = "", []
+                except psutil.Error:
+                    # Protected system process: remember it so we don't retry.
+                    info = {"pid": pid, "ppid": ppid, "denied": True}
+                    self._static[pid] = info
+                    continue
+                info["cmd"] = " ".join(info["cmdline"])
+                self._static[pid] = info
+            if info.get("denied"):
+                continue
+            infos[pid] = info
+        for pid in list(self._static):
+            if pid not in ppids:
+                del self._static[pid]
+        return infos
+
+    @staticmethod
+    def _is_session(info: dict) -> bool:
+        if info["name"] == "claude.exe":
+            exe = info["exe"] or ""
+            return "WindowsApps" not in exe and "--type=" not in info["cmd"]
+        return info["name"] == "node.exe" and "claude-code" in info["cmd"] and "cli" in info["cmd"]
+
+    def scan(self, min_age: float = 15.0) -> list[Job]:
+        infos = self._snapshot()
+        kids: dict[int, list[int]] = {}
+        for pid, info in infos.items():
+            kids.setdefault(info["ppid"], []).append(pid)
+
+        def subtree(pid: int) -> list[int]:
+            out, stack = [], [pid]
+            while stack:
+                cur = stack.pop()
+                out.append(cur)
+                # Guard against pid reuse making a child older than its parent.
+                stack.extend(
+                    c for c in kids.get(cur, [])
+                    if infos[c]["create_time"] >= infos[cur]["create_time"] - 1
+                )
+            return out
+
+        jobs: list[Job] = []
+        claimed: set[int] = set()
+        # wrapper pid -> (session label, pids in its tree)
+        wrappers: dict[int, tuple[str, list[int]]] = {}
+
+        for spid, sinfo in infos.items():
+            if not self._is_session(sinfo):
+                continue
+            session = short_path(self._cwd(sinfo))
+            for child in kids.get(spid, []):
+                tree = subtree(child)
+                claimed.update(tree)
+                if any(WRAPPER_MARK.search(infos[p]["cmd"]) for p in tree):
+                    wrappers[child] = (session, tree)
+                    continue
+                for p in tree:
+                    if MCP_APPS.search(infos[p]["name"]) and "mcp" not in infos[p]["name"]:
+                        jobs.append(self._job(infos, p, subtree(p), _proc_label(infos[p]),
+                                              session, "mcp", p))
+                        break
+
+        # Processes whose parent is gone. Git Bash runs pipelines through short-lived
+        # fork processes, so `timeout 900 godot … | grep` loses its parent right away.
+        # Those belong to the wrapper that started in the same moment; anything else
+        # is a true orphan, reported only if it runs inside a project folder.
+        orphans: list[list[int]] = []
+        for pid, info in sorted(infos.items(), key=lambda kv: kv[1]["create_time"]):
+            if pid in claimed or pid == self._self:
+                continue
+            parent = infos.get(info["ppid"])
+            if parent and parent["create_time"] <= info["create_time"]:
+                continue
+            tree = subtree(pid)
+            claimed.update(tree)
+            t = info["create_time"]
+            owner = max(
+                (w for w in wrappers if 0 <= t - infos[w]["create_time"] <= 3),
+                key=lambda w: infos[w]["create_time"], default=None,
+            )
+            if owner is not None:
+                wrappers[owner][1].extend(tree)
+            else:
+                orphans.append(tree)
+
+        for wpid, (session, tree) in wrappers.items():
+            work = [p for p in tree if infos[p]["name"] not in SHELLS and p != self._self]
+            if not work:
+                continue
+            top = self._top(infos, work)
+            label = None
+            for p in tree:
+                if infos[p]["name"] == "bash.exe":
+                    label = _bash_label(infos[p]["cmd"])
+                    if label:
+                        break
+            jobs.append(self._job(infos, wpid, tree, label or _proc_label(infos[top]),
+                                  session, "shell", top))
+
+        for tree in orphans:
+            work = [p for p in tree if infos[p]["name"] not in SHELLS]
+            if not work:
+                continue
+            top = self._top(infos, work)
+            cwd = self._cwd(infos[top])
+            if not cwd or not any(_inside(cwd, r) for r in PROJECT_ROOTS):
+                continue
+            jobs.append(self._job(infos, tree[0], tree, _proc_label(infos[top]),
+                                  "(no session)", "orphan", top))
+
+        jobs = [j for j in jobs
+                if j.age >= min_age and self._self not in j.pids and not ignored(j)]
+        jobs.sort(key=lambda j: j.started)
+        return jobs
+
+    @staticmethod
+    def _top(infos, work: list[int]) -> int:
+        """The process that best names a job: prefer real programs over pipe tools."""
+        real = [p for p in work if infos[p]["name"] not in PIPE_TOOLS] or work
+        return max(real, key=lambda p: infos[p]["proc"].memory_info().rss
+                   if infos[p]["proc"].is_running() else 0)
+
+    def _job(self, infos, root, pids, label, session, kind, top) -> Job:
+        cpu = mem = 0.0
+        for p in pids:
+            proc = infos[p]["proc"]
+            try:
+                cpu += proc.cpu_percent(None)
+                mem += proc.memory_info().rss
+            except psutil.Error:
+                pass
+        cwd = self._cwd(infos[top]) or ""
+        return Job(
+            key=f"{root}:{infos[root]['create_time']:.0f}",
+            root=root,
+            label=label,
+            project=short_path(cwd),
+            session=session,
+            kind=kind,
+            started=infos[root]["create_time"],
+            pids=pids,
+            cpu=cpu / (psutil.cpu_count() or 1),
+            mem_mb=mem / 2**20,
+            cwd=cwd,
+        )
+
+    @staticmethod
+    def _cwd(info: dict) -> str | None:
+        try:
+            return info["proc"].cwd()
+        except psutil.Error:
+            return None
+
+
+def _inside(path: str, root: Path) -> bool:
+    try:
+        Path(path).relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def stop(job: Job) -> None:
+    """Kill every process the job owns, including adopted pipeline pieces."""
+    found: dict[int, psutil.Process] = {}
+    for pid in job.pids:
+        try:
+            p = psutil.Process(pid)
+            for c in [p, *p.children(recursive=True)]:
+                found[c.pid] = c
+        except psutil.Error:
+            pass
+    procs = list(found.values())
+    for p in procs:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+    psutil.wait_procs(procs, timeout=3)
