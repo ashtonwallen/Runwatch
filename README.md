@@ -2,7 +2,7 @@
 
 Tray light for things Claude Code sessions left running: headless sims, dev servers, detached workers.
 
-Grey ring means nothing's running. Amber badge counts jobs. Orange-red means one is using real CPU. Hover for a summary. Right-click for each job: stop it, open its folder, copy its command, or ignore it. A toast fires when a job starts and when it ends.
+Grey ring means nothing's running. Amber badge counts jobs. Orange-red means one is using real CPU. Hover for a summary. Right-click for each job: stop it, open its folder, copy its command, or ignore it. No notifications.
 
 ## Run
 

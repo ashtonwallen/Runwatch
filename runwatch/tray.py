@@ -1,7 +1,7 @@
 """Tray icon: grey ring when idle, amber badge with a count while jobs run.
 
 Hover for a summary, right-click for one entry per job (stop it, open its folder,
-copy its command, ignore it). A toast fires when a job appears and when it ends.
+copy its command, ignore it). It never shows notifications.
 """
 
 from __future__ import annotations
@@ -51,8 +51,6 @@ class Tray:
         self.min_age = min_age
         self.scanner = Scanner()
         self.jobs: list[Job] = []
-        self.known: dict[str, Job] = {}
-        self.first = True
         self.stop_event = threading.Event()
         self.icon = pystray.Icon("runwatch", make_icon(0, False), "Runwatch: nothing running",
                                  menu=pystray.Menu(self._menu))
@@ -114,16 +112,6 @@ class Tray:
 
     def refresh(self) -> None:
         jobs = self.scanner.scan(self.min_age)
-        current = {j.key: j for j in jobs}
-        if not self.first:
-            for key, job in current.items():
-                if key not in self.known:
-                    self._notify("Started", f"{job.project}: {job.label[:120]}")
-            for key, job in self.known.items():
-                if key not in current:
-                    self._notify(f"Ended after {fmt_age(job.age)}", f"{job.project}: {job.label[:120]}")
-        self.first = False
-        self.known = current
         self.jobs = jobs
 
         busy = any(j.cpu >= 20 for j in jobs)
@@ -135,12 +123,6 @@ class Tray:
             title = "Runwatch: nothing running"
         self.icon.title = title[:127]  # Windows tooltip limit
         self.icon.update_menu()
-
-    def _notify(self, title: str, message: str) -> None:
-        try:
-            self.icon.notify(message, f"Runwatch · {title}")
-        except Exception:
-            pass
 
     def _loop(self, icon) -> None:
         icon.visible = True
