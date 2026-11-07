@@ -1,5 +1,6 @@
 import argparse
 import sys
+import threading
 
 from .scan import Scanner, fmt_age, stop
 
@@ -35,7 +36,8 @@ def main() -> int:
     ap.add_argument("--min-age", type=float, default=15, help="ignore jobs younger than this (s)")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("list", help="print running jobs (default)")
-    sub.add_parser("tray", help="run the tray icon")
+    sub.add_parser("tray", help="run the tray icon (also serves the board)")
+    sub.add_parser("board", help="serve the sessions board without the tray")
     k = sub.add_parser("kill", help="stop job N from `list`")
     k.add_argument("n", type=int)
     args = ap.parse_args()
@@ -43,6 +45,17 @@ def main() -> int:
     if args.cmd == "tray":
         from .tray import run
         run(args.min_age)
+        return 0
+    if args.cmd == "board":
+        from .board import URL, JobFeed, serve
+        feed = JobFeed()
+        feed.run_scanner(args.min_age)
+        server = serve(feed)
+        print(f"Sessions board at {URL} (Ctrl+C to stop)")
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            server.shutdown()
         return 0
     if args.cmd == "kill":
         return kill_job(args.n, args.min_age)

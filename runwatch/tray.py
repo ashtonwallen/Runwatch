@@ -9,10 +9,12 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import webbrowser
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
+from .board import URL as BOARD_URL, JobFeed, serve
 from .scan import IGNORE_FILE, Job, Scanner, add_ignore, fmt_age, stop
 
 POLL_SECONDS = 5
@@ -51,6 +53,7 @@ class Tray:
         self.min_age = min_age
         self.scanner = Scanner()
         self.jobs: list[Job] = []
+        self.feed = JobFeed()
         self.stop_event = threading.Event()
         self.icon = pystray.Icon("runwatch", make_icon(0, False), "Runwatch: nothing running",
                                  menu=pystray.Menu(self._menu))
@@ -58,7 +61,10 @@ class Tray:
     # -- menu -----------------------------------------------------------------
 
     def _menu(self):
-        items = []
+        items = [
+            pystray.MenuItem("Sessions board", self._open_board, default=True),
+            pystray.Menu.SEPARATOR,
+        ]
         if not self.jobs:
             items.append(pystray.MenuItem("Nothing running", None, enabled=False))
         for job in self.jobs:
@@ -97,6 +103,9 @@ class Tray:
             self.refresh()
         return handler
 
+    def _open_board(self, icon, item) -> None:
+        webbrowser.open(BOARD_URL)
+
     def _edit_ignore(self, icon, item) -> None:
         IGNORE_FILE.parent.mkdir(parents=True, exist_ok=True)
         if not IGNORE_FILE.exists():
@@ -113,6 +122,7 @@ class Tray:
     def refresh(self) -> None:
         jobs = self.scanner.scan(self.min_age)
         self.jobs = jobs
+        self.feed.set(jobs)
 
         busy = any(j.cpu >= 20 for j in jobs)
         self.icon.icon = make_icon(len(jobs), busy)
@@ -134,6 +144,10 @@ class Tray:
             self.stop_event.wait(POLL_SECONDS)
 
     def run(self) -> None:
+        try:
+            serve(self.feed, on_change=self.refresh)
+        except OSError:
+            pass  # port taken: another Runwatch already serves the board
         self.icon.run(setup=self._loop)
 
 

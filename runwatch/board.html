@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions Board</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6d6a63; --line: #e4e1da;
+    --hover: #f0eee9; --chip: #efece6;
+    --needs: #d9480f; --working: #1971c2; --review: #9c36b5; --done: #2f9e44;
+    --interrupted: #e8a10b; --stale: #a3a09a; --archived: #c4c1ba; --hot: #e03131;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b988f; --line: #2f2e2b;
+      --hover: #272724; --chip: #2b2a27;
+      --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
+      --interrupted: #fcc419; --stale: #77746d; --archived: #55534e; --hot: #ff6b6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg);
+           border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  .bar { max-width: 1100px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px 14px;
+         align-items: center; }
+  h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: .2px; }
+  .counts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .count { border: 1px solid var(--line); background: var(--panel); border-radius: 99px;
+           padding: 3px 10px; cursor: pointer; color: var(--ink); font: inherit; font-size: 13px; }
+  .count[aria-pressed="true"] { border-color: var(--ink); }
+  .count b { font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px;
+         vertical-align: 1px; flex: none; }
+  input[type=search] { flex: 1 1 200px; max-width: 320px; margin-left: auto; padding: 6px 10px;
+           border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+           color: var(--ink); font: inherit; }
+  main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 48px; }
+  section { margin-top: 18px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted);
+       margin: 0 0 6px; display: flex; align-items: center; gap: 2px; cursor: pointer;
+       user-select: none; }
+  h2 .n { margin-left: 6px; font-weight: 400; }
+  h2 .chev { margin-left: 4px; transition: transform .15s; }
+  section.collapsed h2 .chev { transform: rotate(-90deg); }
+  section.collapsed .list { display: none; }
+  .list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          overflow: hidden; }
+  .row { border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .head { display: grid; grid-template-columns: 14px minmax(0, 2.2fr) minmax(0, 1fr) 64px;
+          gap: 10px; align-items: baseline; padding: 9px 12px; cursor: pointer; }
+  .head:hover { background: var(--hover); }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title .star { color: var(--interrupted); margin-left: 4px; }
+  .title .runs { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .detail { grid-column: 2 / 4; color: var(--muted); font-size: 13px; overflow: hidden;
+            text-overflow: ellipsis; white-space: nowrap; margin-top: -2px; }
+  .proj { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis;
+          white-space: nowrap; }
+  .age { color: var(--muted); font-size: 12.5px; text-align: right;
+         font-variant-numeric: tabular-nums; }
+  .more { display: none; padding: 2px 12px 14px 36px; }
+  .row.open .more { display: block; }
+  .row.open .detail { white-space: normal; }
+  .more h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted);
+             margin: 10px 0 3px; }
+  .more p { margin: 0; white-space: pre-wrap; font-size: 13px; max-height: 220px; overflow: auto; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button.act { border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+               border-radius: 7px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  button.act:hover { border-color: var(--muted); }
+  button.act.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .jobs .head { grid-template-columns: 14px minmax(0, 2.2fr) minmax(0, 1fr) 64px; cursor: default; }
+  .jobs .head:hover { background: none; }
+  .jobs .label { font-family: Consolas, ui-monospace, monospace; font-size: 12.5px;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jobs .stat { grid-column: 2 / 4; color: var(--muted); font-size: 12.5px; display: flex;
+                gap: 12px; align-items: center; }
+  .jobs .stat button { margin-left: auto; padding: 2px 10px; }
+  .empty { padding: 12px; color: var(--muted); }
+  .err { color: var(--needs); padding: 12px 0; }
+  @media (max-width: 640px) {
+    .head { grid-template-columns: 14px minmax(0, 1fr) 52px; }
+    .proj { display: none; }
+    .detail, .jobs .stat { grid-column: 2 / 4; }
+    input[type=search] { max-width: none; margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Sessions</h1>
+    <div class="counts" id="counts"></div>
+    <input type="search" id="q" placeholder="Filter by title, project or text" autocomplete="off">
+  </div>
+</header>
+<main id="main"><div class="empty">Loading…</div></main>
+<script>
+const GROUPS = [
+  ["jobs", "Running jobs"],
+  ["needs", "Needs you"],
+  ["working", "Working"],
+  ["review", "Ready to review"],
+  ["done", "Done"],
+  ["interrupted", "Interrupted"],
+  ["stale", "Stale"],
+  ["archived", "Archived"],
+];
+const COLLAPSED_DEFAULT = { stale: true, archived: true };
+let state = { sessions: [], jobs: [], now: Date.now() / 1000 };
+let open = new Set();
+let only = null;
+
+function load(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+let collapsed = load("rw.collapsed", COLLAPSED_DEFAULT);
+
+function ago(t) {
+  const s = Math.max(0, state.now - t);
+  if (s < 60) return "now";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function dot(status) { return `<span class="dot" style="background:var(--${status})"></span>`; }
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Runwatch": "1", "Content-Type": "application/json" },
+                                body: JSON.stringify(body) });
+  return r.json();
+}
+
+function matches(s, q) {
+  if (!q) return true;
+  return [s.title, s.project, s.detail, s.last_prompt, s.last_reply].join(" ").toLowerCase().includes(q);
+}
+
+function sessionRow(s) {
+  const isOpen = open.has(s.id);
+  return `<div class="row${isOpen ? " open" : ""}" data-id="${esc(s.id)}">
+    <div class="head" data-toggle="${esc(s.id)}">
+      ${dot(s.status)}
+      <div class="title">${esc(s.title)}${s.starred ? '<span class="star">★</span>' : ""}${s.runs > 1 ? `<span class="runs">${s.runs} runs</span>` : ""}</div>
+      <div class="proj">${esc(s.project)}</div>
+      <div class="age" title="${new Date(s.activity * 1000).toLocaleString()}">${ago(s.activity)}</div>
+      <span></span><div class="detail">${esc(s.detail)}</div>
+    </div>
+    <div class="more">
+      ${s.last_prompt ? `<h3>Your last message</h3><p>${esc(s.last_prompt)}</p>` : ""}
+      ${s.last_reply ? `<h3>Claude's last reply</h3><p>${esc(s.last_reply)}</p>` : ""}
+      <div class="actions">
+        <button class="act primary" data-open="${esc(s.id)}">Open in Claude</button>
+        <button class="act" data-copy="${esc(s.title)}">Copy title</button>
+      </div>
+      <div class="meta">${[s.cwd, s.spawned_from && "started from: " + s.spawned_from,
+        "created " + new Date(s.created * 1000).toLocaleString()].filter(Boolean).map(esc).join(" · ")}</div>
+    </div>
+  </div>`;
+}
+
+function jobRow(j) {
+  const hot = j.cpu >= 20;
+  return `<div class="row"><div class="head">
+    ${dot(hot ? "hot" : "interrupted")}
+    <div class="label" title="${esc(j.label)}">${esc(j.label)}</div>
+    <div class="proj">${esc(j.project)}</div>
+    <div class="age">${ago(j.started)}</div>
+    <span></span><div class="stat"><span>${j.kind}</span><span>${j.cpu}% CPU</span><span>${j.mem_mb} MB</span>
+      <button class="act" data-stop="${esc(j.key)}">Stop</button></div>
+  </div></div>`;
+}
+
+function render() {
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const by = {};
+  for (const [k] of GROUPS) by[k] = [];
+  for (const s of state.sessions) if (matches(s, q)) by[s.status].push(s);
+  by.jobs = state.jobs.filter(j => !q || (j.label + " " + j.project).toLowerCase().includes(q));
+
+  document.getElementById("counts").innerHTML = GROUPS.filter(([k]) => k !== "archived")
+    .map(([k, name]) => `<button class="count" data-only="${k}" aria-pressed="${only === k}">
+      ${dot(k === "jobs" ? "interrupted" : k)}${name} <b>${by[k].length}</b></button>`).join("");
+
+  let html = "";
+  for (const [k, name] of GROUPS) {
+    if (only && only !== k) continue;
+    const items = by[k];
+    if (!items.length && !(k === "needs" || k === "jobs")) continue;
+    const isCollapsed = !only && collapsed[k];
+    html += `<section class="${k === "jobs" ? "jobs" : ""}${isCollapsed ? " collapsed" : ""}">
+      <h2 data-collapse="${k}">${name}<span class="n">${items.length}</span><span class="chev">▾</span></h2>
+      <div class="list">${items.length ? items.map(k === "jobs" ? jobRow : sessionRow).join("")
+        : `<div class="empty">${k === "jobs" ? "Nothing running." : "Nothing waiting on you."}</div>`}</div>
+    </section>`;
+  }
+  document.getElementById("main").innerHTML = html || '<div class="empty">No matches.</div>';
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state");
+    state = await r.json();
+    render();
+  } catch (e) {
+    document.getElementById("main").insertAdjacentHTML("afterbegin",
+      '<div class="err">Lost contact with Runwatch. Is the tray running?</div>');
+  }
+}
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-toggle],[data-open],[data-copy],[data-stop],[data-collapse],[data-only]");
+  if (!t) return;
+  if (t.dataset.toggle) {
+    open.has(t.dataset.toggle) ? open.delete(t.dataset.toggle) : open.add(t.dataset.toggle);
+    render();
+  } else if (t.dataset.open) {
+    await post("/api/open", { id: t.dataset.open });
+  } else if (t.dataset.copy) {
+    try { await navigator.clipboard.writeText(t.dataset.copy); t.textContent = "Copied"; } catch {}
+  } else if (t.dataset.stop) {
+    t.disabled = true; t.textContent = "Stopping…";
+    await post("/api/stop", { key: t.dataset.stop });
+    refresh();
+  } else if (t.dataset.collapse) {
+    collapsed[t.dataset.collapse] = !collapsed[t.dataset.collapse];
+    save("rw.collapsed", collapsed);
+    render();
+  } else if (t.dataset.only) {
+    only = only === t.dataset.only ? null : t.dataset.only;
+    render();
+  }
+});
+document.getElementById("q").addEventListener("input", render);
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>
