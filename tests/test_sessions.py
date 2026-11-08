@@ -1,0 +1,66 @@
+"""Session state rules on fake app metadata (no real sessions read)."""
+
+import json
+import time
+
+import pytest
+
+from runwatch import codex, sessions
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    app = tmp_path / "app" / "acct" / "org"
+    app.mkdir(parents=True)
+    monkeypatch.setattr(sessions, "APP_DIR", tmp_path / "app")
+    monkeypatch.setattr(sessions, "TRANSCRIPTS", tmp_path / "transcripts")
+    monkeypatch.setattr(sessions, "DISMISS_FILE", tmp_path / "dismissed.json")
+    monkeypatch.setattr(codex, "load_threads", lambda: [])
+    return app
+
+
+def write(app, sid, **fields):
+    now_ms = time.time() * 1000
+    meta = {"sessionId": sid, "cliSessionId": "x", "title": sid, "isArchived": False,
+            "createdAt": now_ms - 3_600_000, "lastActivityAt": now_ms - 600_000,
+            "lastTurnEdgeAt": now_ms - 600_000, "lastAssistantUuid": "a1", **fields}
+    (app / f"{sid}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def status(sid):
+    return next(s.status for s in sessions.load_sessions() if s.id == sid)
+
+
+SID = "local_00000000-0000-0000-0000-000000000001"
+
+
+def test_unopened_finished_session_is_unread(env):
+    write(env, SID)
+    assert status(SID) == "unread"
+
+
+def test_opened_session_is_done(env):
+    write(env, SID, lastFocusedAt=time.time() * 1000)
+    assert status(SID) == "done"
+
+
+def test_scheduled_run_is_never_unread(env):
+    write(env, SID, scheduledTaskId="morning-brief")
+    assert status(SID) == "done"
+
+
+def test_dismiss_clears_unread_until_next_reply(env):
+    write(env, SID)
+    assert sessions.dismiss(SID)
+    assert status(SID) == "done"
+    write(env, SID, lastAssistantUuid="a2")  # Claude replied again
+    assert status(SID) == "unread"
+
+
+def test_seen_question_leaves_needs_you(env):
+    blocked = {"postTurnSummary": {"status_category": "blocked", "needs_action": "waiting"},
+               "postTurnSummaryFor": "a1"}
+    write(env, SID, **blocked)
+    assert status(SID) == "needs"
+    write(env, SID, lastFocusedAt=time.time() * 1000, **blocked)
+    assert status(SID) == "done"

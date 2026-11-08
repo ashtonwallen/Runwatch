@@ -283,11 +283,13 @@ def load_sessions() -> list[Session]:
         else:
             status = "done"
 
-        dismissed = dismissals.get(sid) == (m.get("lastAssistantUuid") or "")
-        if dismissed and status in ("needs", "review", "interrupted", "unread"):
-            status = "done"
-        elif status == "done" and not seen and tail.finished:
+        # Scheduled runs (morning brief, watchdogs) are never opened, and the app
+        # doesn't mark them unread either.
+        if status == "done" and not seen and tail.finished and not m.get("scheduledTaskId"):
             status = "unread"
+        if dismissals.get(sid) == (m.get("lastAssistantUuid") or "") \
+                and status in ("needs", "review", "interrupted", "unread"):
+            status = "done"
         if status not in ("working", "archived") and idle > STALE_AFTER:
             status = "stale"
 
