@@ -386,7 +386,9 @@ def dismiss(session_id: str) -> bool:
 def open_session(session_id: str) -> bool:
     """Bring the session up in the Claude desktop app, or the thread up in Codex."""
     if SESSION_ID.match(session_id):
-        os.startfile(f"claude://code/needs-input?session={session_id}&source=runwatch")
+        # The app's own "open this session" link. (claude://code/needs-input
+        # ignores the session id and just shows the waiting list.)
+        os.startfile(f"claude://claude.ai/epitaxy/{session_id}")
         return True
     if CODEX_ID.match(session_id):
         os.startfile(f"codex://threads/{session_id.removeprefix('codex_')}")
