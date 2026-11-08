@@ -57,6 +57,24 @@ def test_dismiss_clears_unread_until_next_reply(env):
     assert status(SID) == "unread"
 
 
+def transcript(tmp_path, entries):
+    d = tmp_path / "transcripts" / "proj"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "x.jsonl").write_text("\n".join(json.dumps(e) for e in entries), encoding="utf-8")
+
+
+def test_stopped_turn_is_not_working(env, tmp_path):
+    write(env, SID, lastFocusedAt=time.time() * 1000)
+    transcript(tmp_path, [
+        {"type": "user", "message": {"content": "do the thing"}},
+        {"type": "assistant", "message": {"stop_reason": None, "content": [{"type": "text", "text": "ok"}]}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}},
+    ])
+    s = next(s for s in sessions.load_sessions() if s.id == SID)
+    assert s.status == "done"
+    assert s.last_prompt == "do the thing"
+
+
 def test_seen_question_leaves_needs_you(env):
     blocked = {"postTurnSummary": {"status_category": "blocked", "needs_action": "waiting"},
                "postTurnSummaryFor": "a1"}

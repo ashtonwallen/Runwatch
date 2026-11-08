@@ -34,6 +34,7 @@ PATH_RE = re.compile(r"(?:[CD]:|/[cd])[\\/]+(?:Users[\\/]+[^\\/]+[\\/]+Documents
                      r"[\\/]+([\w .-]+)(?:[\\/]+([\w .-]+))?", re.I)
 ASK_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
 TAG_BLOCK = re.compile(r"<([\w-]+)[^>]*>.*?</\1>", re.S)
+INTERRUPT_MARK = "[Request interrupted"  # what the transcript records when you press stop
 SESSION_ID = re.compile(r"^local_[0-9a-f-]{36}$")
 CODEX_ID = re.compile(r"^codex_[0-9a-f-]{36}$")
 
@@ -135,7 +136,8 @@ def _prompt_of(d: dict) -> str:
     if isinstance(content, list) and any(c.get("type") == "tool_result" for c in content):
         return ""
     # Prompts arrive wrapped in <system-reminder> and similar blocks.
-    return TAG_BLOCK.sub("", _text_of(content)).strip()
+    text = TAG_BLOCK.sub("", _text_of(content)).strip()
+    return "" if text.startswith(INTERRUPT_MARK) else text
 
 
 def _find_prompt(path: Path, size: int, limit: int = 8_000_000) -> str:
@@ -200,7 +202,9 @@ def _read_tail(path: Path) -> _Tail:
         tail.last_prompt = _find_prompt(path, size)
     if last_main is not None:
         msg = last_main.get("message") or {}
-        if last_main["type"] == "assistant":
+        if last_main["type"] == "user" and _text_of(msg.get("content")).startswith(INTERRUPT_MARK):
+            tail.finished = True  # you pressed stop; nothing is running
+        elif last_main["type"] == "assistant":
             tail.finished = msg.get("stop_reason") in ("end_turn", "stop_sequence", "max_tokens")
             if not tail.finished and isinstance(msg.get("content"), list):
                 uses = [c["name"] for c in msg["content"] if c.get("type") == "tool_use"]
