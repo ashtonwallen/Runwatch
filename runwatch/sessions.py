@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP_DIR = Path(os.environ.get("APPDATA", "")) / "Claude" / "claude-code-sessions"
+DISMISS_FILE = Path(os.environ.get("APPDATA", "")) / "Runwatch" / "dismissed.json"
 TRANSCRIPTS = Path.home() / ".claude" / "projects"
 TAIL_BYTES = 400_000
 WORKING_WINDOW = 120  # transcript written this recently → a turn is live
@@ -36,7 +37,7 @@ TAG_BLOCK = re.compile(r"<([\w-]+)[^>]*>.*?</\1>", re.S)
 SESSION_ID = re.compile(r"^local_[0-9a-f-]{36}$")
 
 # status → sort order on the board
-STATUSES = ["needs", "working", "review", "done", "interrupted", "stale", "archived"]
+STATUSES = ["needs", "unread", "working", "review", "done", "interrupted", "stale", "archived"]
 
 
 @dataclass
@@ -174,7 +175,8 @@ def _read_tail(path: Path) -> _Tail:
         if t == "custom-title":
             tail.title = d.get("customTitle", "")
             continue
-        if t not in ("user", "assistant") or d.get("isSidechain"):
+        # isMeta entries are bookkeeping the app appends after a turn ends.
+        if t not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
             continue
         msg = d.get("message") or {}
         content = msg.get("content")
@@ -224,6 +226,7 @@ def _clip(s: str, n: int) -> str:
 def load_sessions() -> list[Session]:
     now = time.time()
     index = _transcript_index()
+    dismissals = _load_dismissals()
     sessions: list[Session] = []
     for meta_path in APP_DIR.glob("*/*/local_*.json"):
         try:
@@ -248,28 +251,41 @@ def load_sessions() -> list[Session]:
         fresh = summary and m.get("postTurnSummaryFor") == m.get("lastAssistantUuid")
         detail = ""
 
+        # You've looked at the session since its last turn ended (or since its
+        # error), so whatever it asked has been seen.
+        focused = m.get("lastFocusedAt") or 0
+        seen = focused >= (m.get("lastTurnEdgeAt") or m.get("lastActivityAt") or 0)
+
         live = t_mtime and now - t_mtime < WORKING_WINDOW
         if m.get("isArchived"):
             status = "archived"
         elif not tail.finished and live:
             status = "working"
         elif not tail.finished and tail.pending_tool in ASK_TOOLS:
+            # A pending question blocks the session even if you've glanced at it.
             status, detail = "needs", "asked you a question"
-        elif not tail.finished and idle < LONG_TOOL and tail.pending_tool:
-            status, detail = "working", f"running {tail.pending_tool}"
+        elif not tail.finished and idle < LONG_TOOL:
+            # Quiet but mid-turn: a long command, or waiting on the model.
+            status = "working"
+            detail = f"running {tail.pending_tool}" if tail.pending_tool else "thinking"
         elif m.get("error") and (m.get("errorAt") or 0) / 1000 >= activity - 60:
-            status, detail = "needs", m["error"]
+            status, detail = ("done" if focused >= m["errorAt"] else "needs"), m["error"]
         elif not tail.finished and transcript:
             status, detail = "interrupted", "stopped mid-turn"
         elif fresh and (summary.get("status_category") == "blocked" or summary.get("needs_action")):
-            status = "needs"
+            status = "done" if seen else "needs"
         elif m.get("interruptedAwaitingPerson"):
-            status = "needs"
+            status = "done" if seen else "needs"
         elif fresh and summary.get("status_category") == "review_ready":
-            status = "review"
+            status = "done" if seen else "review"
         else:
             status = "done"
 
+        dismissed = dismissals.get(sid) == (m.get("lastAssistantUuid") or "")
+        if dismissed and status in ("needs", "review", "interrupted", "unread"):
+            status = "done"
+        elif status == "done" and not seen and tail.finished:
+            status = "unread"
         if status not in ("working", "archived") and idle > STALE_AFTER:
             status = "stale"
 
@@ -325,6 +341,31 @@ def load_sessions() -> list[Session]:
             folded.append(s)
     folded.sort(key=lambda s: (STATUSES.index(s.status), -s.activity))
     return folded
+
+
+def _load_dismissals() -> dict[str, str]:
+    try:
+        return json.loads(DISMISS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def dismiss(session_id: str) -> bool:
+    """Move a session to Done until its next reply. Keyed to its last assistant
+    message, so any new activity brings it back."""
+    if not SESSION_ID.match(session_id):
+        return False
+    for meta_path in APP_DIR.glob(f"*/*/{session_id}.json"):
+        try:
+            m = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        d = _load_dismissals()
+        d[session_id] = m.get("lastAssistantUuid") or ""
+        DISMISS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        DISMISS_FILE.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        return True
+    return False
 
 
 def open_session(session_id: str) -> bool:

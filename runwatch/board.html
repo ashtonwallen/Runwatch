@@ -10,6 +10,7 @@
     --hover: #f0eee9; --chip: #efece6;
     --needs: #d9480f; --working: #1971c2; --review: #9c36b5; --done: #2f9e44;
     --interrupted: #e8a10b; --stale: #a3a09a; --archived: #c4c1ba; --hot: #e03131;
+    --unread: #0c8599;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -17,8 +18,18 @@
       --hover: #272724; --chip: #2b2a27;
       --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
       --interrupted: #fcc419; --stale: #77746d; --archived: #55534e; --hot: #ff6b6b;
+      --unread: #3bc9db;
     }
   }
+  :root[data-theme="dark"] {
+    --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b988f; --line: #2f2e2b;
+    --hover: #272724; --chip: #2b2a27;
+    --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
+    --interrupted: #fcc419; --stale: #77746d; --archived: #55534e; --hot: #ff6b6b;
+    --unread: #3bc9db;
+  }
+  #theme { border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+           border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
@@ -97,6 +108,7 @@
     <h1>Sessions</h1>
     <div class="counts" id="counts"></div>
     <input type="search" id="q" placeholder="Filter by title, project or text" autocomplete="off">
+    <button id="theme" title="Theme"></button>
   </div>
 </header>
 <main id="main"><div class="empty">Loading…</div></main>
@@ -104,6 +116,7 @@
 const GROUPS = [
   ["jobs", "Running jobs"],
   ["needs", "Needs you"],
+  ["unread", "Unread"],
   ["working", "Working"],
   ["review", "Ready to review"],
   ["done", "Done"],
@@ -162,6 +175,8 @@ function sessionRow(s) {
       ${s.last_reply ? `<h3>Claude's last reply</h3><p>${esc(s.last_reply)}</p>` : ""}
       <div class="actions">
         <button class="act primary" data-open="${esc(s.id)}">Open in Claude</button>
+        ${["needs", "unread", "review", "interrupted"].includes(s.status)
+          ? `<button class="act" data-dismiss="${esc(s.id)}" title="Move to Done until it replies again">Dismiss</button>` : ""}
         <button class="act" data-copy="${esc(s.title)}">Copy title</button>
       </div>
       <div class="meta">${[s.cwd, s.spawned_from && "started from: " + s.spawned_from,
@@ -220,13 +235,18 @@ async function refresh() {
 }
 
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-toggle],[data-open],[data-copy],[data-stop],[data-collapse],[data-only]");
+  const t = e.target.closest("[data-toggle],[data-open],[data-dismiss],[data-copy],[data-stop],[data-collapse],[data-only]");
   if (!t) return;
   if (t.dataset.toggle) {
     open.has(t.dataset.toggle) ? open.delete(t.dataset.toggle) : open.add(t.dataset.toggle);
     render();
   } else if (t.dataset.open) {
     await post("/api/open", { id: t.dataset.open });
+  } else if (t.dataset.dismiss) {
+    t.disabled = true;
+    await post("/api/dismiss", { id: t.dataset.dismiss });
+    open.delete(t.dataset.dismiss);
+    refresh();
   } else if (t.dataset.copy) {
     try { await navigator.clipboard.writeText(t.dataset.copy); t.textContent = "Copied"; } catch {}
   } else if (t.dataset.stop) {
@@ -243,6 +263,20 @@ document.addEventListener("click", async e => {
   }
 });
 document.getElementById("q").addEventListener("input", render);
+
+const THEMES = ["auto", "light", "dark"];
+function applyTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  document.getElementById("theme").textContent = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" }[t];
+}
+let theme = load("rw.theme", "auto");
+applyTheme(theme);
+document.getElementById("theme").addEventListener("click", () => {
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  save("rw.theme", theme);
+  applyTheme(theme);
+});
 
 refresh();
 setInterval(refresh, 10000);
