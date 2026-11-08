@@ -36,6 +36,17 @@ CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Runwatch"
 IGNORE_FILE = CONFIG_DIR / "ignore.txt"
 WRAPPER_MARK = re.compile(r"__claudeCodeScript|claude-[0-9a-f]{4}-cwd")
 BASH_EVAL = re.compile(r"eval '(.*)' < /dev/null", re.S)
+# Codex's own tool runtimes (JS REPL, computer use, bundled plugins, MCP servers).
+# They come and go with its threads, so they are plumbing, not jobs.
+CODEX_TOOL = re.compile(r"[\\/]OpenAI[\\/]Codex[\\/]|[\\/]\.codex[\\/]plugins|mcp", re.I)
+SCRIPT = re.compile(r"\.(py|pyw|mjs|cjs|js|ts|ps1|sh|bat|cmd|jar|rb|gd|lua)$", re.I)
+VALUE_FLAGS = {"--import", "-r", "--require", "--loader", "-c", "--directory", "--project"}
+WHY = {
+    "shell": "Started by a Claude session in {session}",
+    "mcp": "Opened by an MCP server ({session})",
+    "codex": "Started by Codex",
+    "orphan": "Orphan: whatever started it has exited, so nothing will stop it",
+}
 
 
 @dataclass
@@ -51,6 +62,9 @@ class Job:
     cpu: float = 0.0
     mem_mb: float = 0.0
     cwd: str = ""
+    title: str = ""  # short readable name, e.g. "sim.py (python)"
+    command: str = ""  # the full command line
+    why: str = ""  # where it came from, in plain words
 
     @property
     def age(self) -> float:
@@ -116,6 +130,34 @@ def _proc_label(info: dict) -> str:
     exe = Path(cmd[0]).name
     args = " ".join(a if " " not in a else f'"{a}"' for a in cmd[1:])
     return f"{exe} {args}".strip()
+
+
+def _title(info: dict) -> str:
+    """A short name: the script or project a program runs, not just the exe."""
+    cmd = info["cmdline"] or [info["name"]]
+    exe = Path(cmd[0]).stem
+    args = cmd[1:]
+    if MCP_APPS.search(exe):
+        app = "Godot" if "godot" in exe.lower() else "Blender"
+        mode = " headless" if {"--headless", "-b", "--background"} & set(args) else ""
+        proj = next((Path(args[i + 1]).name for i, a in enumerate(args[:-1]) if a == "--path"), "")
+        return f"{app}{mode}" + (f": {proj}" if proj else "")
+    skip = False
+    for i, a in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if a in VALUE_FLAGS:
+            skip = True
+            continue
+        if a == "-m" and i + 1 < len(args):
+            return f"{args[i + 1]} ({exe})"
+        if SCRIPT.search(a.strip('"')):
+            return f"{Path(a.strip(chr(34))).name} ({exe})"
+    if exe.lower() in {"npx", "uvx", "pnpx", "bunx"}:
+        pkg = next((a for a in args if not a.startswith("-")), "")
+        return f"{pkg} ({exe})" if pkg else exe
+    return exe
 
 
 class Scanner:
@@ -232,6 +274,14 @@ class Scanner:
                     continue
                 tree = subtree(child)
                 claimed.update(tree)
+                if any(CODEX_TOOL.search(infos[p]["cmd"]) for p in tree):
+                    # Its own tooling. Only an app that an MCP server opened counts.
+                    app = next((p for p in tree if MCP_APPS.search(infos[p]["name"])
+                                and "mcp" not in infos[p]["cmd"].lower()), None)
+                    if app is not None:
+                        jobs.append(self._job(infos, app, subtree(app), _proc_label(infos[app]),
+                                              "Codex", "mcp", app))
+                    continue
                 work = [p for p in tree if infos[p]["name"] not in SHELLS] or tree
                 top = self._top(infos, work)
                 jobs.append(self._job(infos, child, tree, _proc_label(infos[top]), "Codex", "codex", top))
@@ -319,6 +369,9 @@ class Scanner:
             cpu=cpu / (psutil.cpu_count() or 1),
             mem_mb=mem / 2**20,
             cwd=cwd,
+            title=_title(infos[top]),
+            command=_proc_label(infos[top]) if label == _proc_label(infos[top]) else label,
+            why=WHY[kind].format(session=session),
         )
 
     @staticmethod

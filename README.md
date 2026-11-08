@@ -33,9 +33,11 @@ uv run pytest                   # scanner tests
 ## What counts as a job
 
 - Anything still alive under a Claude session's Bash or PowerShell tool call, older than 15s (`--min-age`).
-- Anything Codex's app-server, exec-server or sandbox service started after its first minute.
+- Anything Codex's app-server, exec-server or sandbox service started after its first minute, except its own tool helpers (JS REPL, computer use, plugins, MCP servers).
 - Godot or Blender launched by an MCP server.
 - Orphans: processes whose parent died and whose working folder is under `D:\Projects` or `Documents\Projects`.
+
+Each job shows a short name (the script or project it runs), its full command, and where it came from. Orphans are flagged: nothing will stop them.
 
 Git Bash pipelines lose their parent instantly, so detached processes started within 3s of a live tool-call shell are credited to it.
 

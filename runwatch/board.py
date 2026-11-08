@@ -50,6 +50,7 @@ class JobFeed:
 
 def _job_json(j: Job) -> dict:
     return {"key": j.key, "label": j.label, "project": j.project, "kind": j.kind,
+            "title": j.title, "command": j.command, "why": j.why,
             "started": j.started, "cpu": round(j.cpu, 1), "mem_mb": round(j.mem_mb)}
 
 

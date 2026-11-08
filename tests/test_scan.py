@@ -97,3 +97,31 @@ def test_young_codex_command_waits_for_min_age(scanner, monkeypatch):
         proc(21, 20, "rg.exe", "rg foo", 2),
     ])
     assert jobs == []
+
+
+CODEX_RT = r"C:\Users\x\AppData\Local\OpenAI\Codex\runtimes\cua_node\bin"
+
+
+def test_codex_tool_runtimes_are_not_jobs(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(1, 0, "chatgpt.exe", "ChatGPT.exe", 7200),
+        proc(10, 1, "codex.exe", CODEX_APP, 7200),
+        proc(11, 10, "node_repl.exe", CODEX_RT + r"\node_repl.exe", 600, SIM),
+        proc(12, 10, "cmd.exe", "cmd /c npx @coding-solo/godot-mcp", 600, SIM),
+        proc(13, 12, "node.exe", "node godot-mcp/build/index.js", 600, SIM),
+        proc(14, 13, "godot.exe", "godot.exe --headless --path D:/Projects/Sim", 300, SIM),
+    ])
+    assert len(jobs) == 1
+    assert jobs[0].kind == "mcp"
+    assert jobs[0].title == "Godot headless: Sim"
+
+
+@pytest.mark.parametrize("cmd,title", [
+    ("python sim.py --headless", "sim.py (python)"),
+    ("node --import file:///x/require.mjs C:/bin/cua-repl.mjs", "cua-repl.mjs (node)"),
+    ("python -m http.server 8000", "http.server (python)"),
+    ("npx @coding-solo/godot-mcp", "@coding-solo/godot-mcp (npx)"),
+    ("nvidia-smi --query-gpu=temp -lms 1000", "nvidia-smi"),
+])
+def test_titles_name_the_script(cmd, title):
+    assert scan._title({"cmdline": cmd.split(), "name": cmd.split()[0]}) == title
