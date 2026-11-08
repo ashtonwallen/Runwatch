@@ -35,6 +35,7 @@ PATH_RE = re.compile(r"(?:[CD]:|/[cd])[\\/]+(?:Users[\\/]+[^\\/]+[\\/]+Documents
 ASK_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
 TAG_BLOCK = re.compile(r"<([\w-]+)[^>]*>.*?</\1>", re.S)
 SESSION_ID = re.compile(r"^local_[0-9a-f-]{36}$")
+CODEX_ID = re.compile(r"^codex_[0-9a-f-]{36}$")
 
 # status → sort order on the board
 STATUSES = ["needs", "unread", "working", "review", "done", "interrupted", "stale", "archived"]
@@ -58,6 +59,7 @@ class Session:
     spawned_from: str
     scheduled: str  # scheduled task id, if this is one run of a recurring task
     runs: int = 1  # how many runs of that task are folded into this card
+    agent: str = "claude"  # "claude" or "codex"
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -327,6 +329,9 @@ def load_sessions() -> list[Session]:
             scheduled=m.get("scheduledTaskId") or "",
         ))
 
+    from .codex import load_threads  # local import: codex.py builds on this module
+    sessions.extend(load_threads())
+
     # A recurring task (morning brief, watchdog) makes a session per run; keep the
     # newest run of each and count the rest.
     latest: dict[str, Session] = {}
@@ -352,25 +357,32 @@ def _load_dismissals() -> dict[str, str]:
 
 def dismiss(session_id: str) -> bool:
     """Move a session to Done until its next reply. Keyed to its last assistant
-    message, so any new activity brings it back."""
-    if not SESSION_ID.match(session_id):
+    message (Codex: its last update time), so any new activity brings it back."""
+    key = None
+    if SESSION_ID.match(session_id):
+        for meta_path in APP_DIR.glob(f"*/*/{session_id}.json"):
+            try:
+                key = json.loads(meta_path.read_text(encoding="utf-8")).get("lastAssistantUuid") or ""
+            except (OSError, ValueError):
+                return False
+    elif CODEX_ID.match(session_id):
+        from .codex import dismiss_key
+        key = dismiss_key(session_id)
+    if key is None:
         return False
-    for meta_path in APP_DIR.glob(f"*/*/{session_id}.json"):
-        try:
-            m = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        d = _load_dismissals()
-        d[session_id] = m.get("lastAssistantUuid") or ""
-        DISMISS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        DISMISS_FILE.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        return True
-    return False
+    d = _load_dismissals()
+    d[session_id] = key
+    DISMISS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    DISMISS_FILE.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    return True
 
 
 def open_session(session_id: str) -> bool:
-    """Bring the session up in the Claude desktop app."""
-    if not SESSION_ID.match(session_id):
-        return False
-    os.startfile(f"claude://code/needs-input?session={session_id}&source=runwatch")
-    return True
+    """Bring the session up in the Claude desktop app, or the thread up in Codex."""
+    if SESSION_ID.match(session_id):
+        os.startfile(f"claude://code/needs-input?session={session_id}&source=runwatch")
+        return True
+    if CODEX_ID.match(session_id):
+        os.startfile(f"codex://threads/{session_id.removeprefix('codex_')}")
+        return True
+    return False

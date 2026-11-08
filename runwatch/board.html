@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sessions Board</title>
+<title>Agent Sessions</title>
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6d6a63; --line: #e4e1da;
@@ -66,6 +66,9 @@
   .head:hover { background: var(--hover); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title .star { color: var(--interrupted); margin-left: 4px; }
+  .tag { font-size: 11px; font-weight: 600; letter-spacing: .3px; color: var(--muted);
+         border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; margin-right: 7px;
+         vertical-align: 1px; }
   .title .runs { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
   .detail { grid-column: 2 / 4; color: var(--muted); font-size: 13px; overflow: hidden;
             text-overflow: ellipsis; white-space: nowrap; margin-top: -2px; }
@@ -157,7 +160,7 @@ async function post(path, body) {
 
 function matches(s, q) {
   if (!q) return true;
-  return [s.title, s.project, s.detail, s.last_prompt, s.last_reply].join(" ").toLowerCase().includes(q);
+  return [s.title, s.project, s.detail, s.last_prompt, s.last_reply, s.agent].join(" ").toLowerCase().includes(q);
 }
 
 function sessionRow(s) {
@@ -165,7 +168,7 @@ function sessionRow(s) {
   return `<div class="row${isOpen ? " open" : ""}" data-id="${esc(s.id)}">
     <div class="head" data-toggle="${esc(s.id)}">
       ${dot(s.status)}
-      <div class="title">${esc(s.title)}${s.starred ? '<span class="star">★</span>' : ""}${s.runs > 1 ? `<span class="runs">${s.runs} runs</span>` : ""}</div>
+      <div class="title">${s.agent === "codex" ? '<span class="tag">Codex</span>' : ""}${esc(s.title)}${s.starred ? '<span class="star">★</span>' : ""}${s.runs > 1 ? `<span class="runs">${s.runs} runs</span>` : ""}</div>
       <div class="proj">${esc(s.project)}</div>
       <div class="age" title="${new Date(s.activity * 1000).toLocaleString()}">${ago(s.activity)}</div>
       <span></span><div class="detail">${esc(s.detail)}</div>
@@ -174,7 +177,7 @@ function sessionRow(s) {
       ${s.last_prompt ? `<h3>Your last message</h3><p>${esc(s.last_prompt)}</p>` : ""}
       ${s.last_reply ? `<h3>Claude's last reply</h3><p>${esc(s.last_reply)}</p>` : ""}
       <div class="actions">
-        <button class="act primary" data-open="${esc(s.id)}">Open in Claude</button>
+        <button class="act primary" data-open="${esc(s.id)}">Open in ${s.agent === "codex" ? "Codex" : "Claude"}</button>
         ${["needs", "unread", "review", "interrupted"].includes(s.status)
           ? `<button class="act" data-dismiss="${esc(s.id)}" title="Move to Done until it replies again">Dismiss</button>` : ""}
         <button class="act" data-copy="${esc(s.title)}">Copy title</button>

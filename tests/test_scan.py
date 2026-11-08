@@ -1,0 +1,99 @@
+"""Scanner rules on a fake process table (no real processes involved)."""
+
+import time
+
+import pytest
+
+from runwatch import scan
+
+
+class FakeProc:
+    def __init__(self, pid, cwd):
+        self.pid = pid
+        self._cwd = cwd
+
+    def cpu_percent(self, _):
+        return 0.0
+
+    def memory_info(self):
+        return type("M", (), {"rss": 10 * 2**20})()
+
+    def is_running(self):
+        return True
+
+    def cwd(self):
+        return self._cwd
+
+
+def proc(pid, ppid, name, cmd, age, cwd=r"C:\Program Files\App"):
+    return {"pid": pid, "ppid": ppid, "name": name, "cmd": cmd, "cmdline": cmd.split(),
+            "exe": "", "create_time": time.time() - age, "proc": FakeProc(pid, cwd)}
+
+
+SIM = r"D:\Projects\Simulations\Test"
+
+
+@pytest.fixture
+def scanner(monkeypatch):
+    s = scan.Scanner()
+    monkeypatch.setattr(scan, "ignore_patterns", lambda: [])
+    return s
+
+
+def run(scanner, monkeypatch, procs, denied=()):
+    infos = {p["pid"]: p for p in procs}
+    monkeypatch.setattr(scanner, "_snapshot", lambda: infos)
+    scanner._static = {**infos, **{d: {"pid": d, "denied": True, "name": n} for d, n in denied}}
+    return scanner.scan(min_age=15)
+
+
+CODEX_APP = r"C:\codex.exe -c x app-server --analytics-default-enabled"
+CODEX_EXEC = r"C:\codex.exe -c x exec-server --concurrent"
+
+
+def test_codex_boot_helpers_are_not_jobs(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(1, 0, "chatgpt.exe", "ChatGPT.exe", 3600),
+        proc(10, 1, "codex.exe", CODEX_APP, 3600),
+        proc(11, 10, "cmd.exe", "cmd /c call launch_codex_app_tools_mcp.cmd", 3595),
+        proc(12, 11, "node.exe", "node ./server.mjs", 3595),
+        proc(13, 10, "codex-code-mode-host.exe", "codex-code-mode-host.exe", 3590),
+    ])
+    assert jobs == []
+
+
+def test_codex_command_started_later_is_a_job(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(1, 0, "chatgpt.exe", "ChatGPT.exe", 3600),
+        proc(20, 1, "codex.exe", CODEX_EXEC, 3600),
+        proc(21, 20, "pwsh.exe", "pwsh -Command python sim.py", 600, SIM),
+        proc(22, 21, "python.exe", "python sim.py --headless", 600, SIM),
+    ])
+    assert len(jobs) == 1
+    assert jobs[0].kind == "codex"
+    assert jobs[0].label == "python sim.py --headless"
+    assert jobs[0].project == "Simulations/Test"
+    assert set(jobs[0].pids) == {21, 22}
+
+
+def test_orphan_in_project_folder_is_a_job(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(41, 999, "python.exe", "python worker.py", 600, SIM),
+    ])
+    assert [j.kind for j in jobs] == ["orphan"]
+
+
+def test_sandboxed_codex_command_is_a_job(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(31, 30, "godot.exe", "godot --headless --path .", 300, SIM),
+    ], denied=[(30, "codex-windows-sandbox-service.exe")])
+    assert [j.kind for j in jobs] == ["codex"]
+
+
+def test_young_codex_command_waits_for_min_age(scanner, monkeypatch):
+    jobs = run(scanner, monkeypatch, [
+        proc(1, 0, "chatgpt.exe", "ChatGPT.exe", 3600),
+        proc(20, 1, "codex.exe", CODEX_EXEC, 3600),
+        proc(21, 20, "rg.exe", "rg foo", 2),
+    ])
+    assert jobs == []

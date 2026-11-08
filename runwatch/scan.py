@@ -30,6 +30,8 @@ SHELLS = {
 PIPE_TOOLS = {"grep.exe", "sed.exe", "awk.exe", "gawk.exe", "cat.exe", "sort.exe", "uniq.exe",
               "wc.exe", "xargs.exe", "cut.exe", "tr.exe"}
 MCP_APPS = re.compile(r"godot|blender", re.I)
+RUNWATCH_SELF = re.compile(r"-m runwatch (tray|board)")
+CODEX_BOOT = 60  # seconds after a Codex server starts during which its children are its own helpers
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Runwatch"
 IGNORE_FILE = CONFIG_DIR / "ignore.txt"
 WRAPPER_MARK = re.compile(r"__claudeCodeScript|claude-[0-9a-f]{4}-cwd")
@@ -43,7 +45,7 @@ class Job:
     label: str
     project: str
     session: str
-    kind: str  # "shell", "mcp" or "orphan"
+    kind: str  # "shell", "mcp", "codex" or "orphan"
     started: float
     pids: list[int] = field(default_factory=list)
     cpu: float = 0.0
@@ -149,7 +151,11 @@ class Scanner:
                             info["exe"], info["cmdline"] = "", []
                 except psutil.Error:
                     # Protected system process: remember it so we don't retry.
-                    info = {"pid": pid, "ppid": ppid, "denied": True}
+                    try:
+                        name = psutil.Process(pid).name().lower()
+                    except psutil.Error:
+                        name = ""
+                    info = {"pid": pid, "ppid": ppid, "denied": True, "name": name}
                     self._static[pid] = info
                     continue
                 info["cmd"] = " ".join(info["cmdline"])
@@ -208,6 +214,28 @@ class Scanner:
                                               session, "mcp", p))
                         break
 
+        # Codex: its app-server and exec-server start their own helpers (MCP servers,
+        # code-mode host) at boot; anything they start later is a command it ran.
+        # Sandboxed commands hang off the protected sandbox service instead.
+        sandbox = {pid for pid, s in self._static.items()
+                   if s.get("denied") and "codex-windows-sandbox" in s.get("name", "")}
+        for rpid, rinfo in list(infos.items()) + [(p, None) for p in sandbox]:
+            if rinfo is not None and not (
+                    rinfo["name"] == "codex.exe"
+                    and ("app-server" in rinfo["cmd"] or "exec-server" in rinfo["cmd"])):
+                continue
+            for child in kids.get(rpid, []):
+                if child in claimed or child not in infos or infos[child]["name"] == "conhost.exe":
+                    continue
+                if rinfo is not None and infos[child]["create_time"] < rinfo["create_time"] + CODEX_BOOT:
+                    claimed.update(subtree(child))
+                    continue
+                tree = subtree(child)
+                claimed.update(tree)
+                work = [p for p in tree if infos[p]["name"] not in SHELLS] or tree
+                top = self._top(infos, work)
+                jobs.append(self._job(infos, child, tree, _proc_label(infos[top]), "Codex", "codex", top))
+
         # Processes whose parent is gone. Git Bash runs pipelines through short-lived
         # fork processes, so `timeout 900 godot … | grep` loses its parent right away.
         # Those belong to the wrapper that started in the same moment; anything else
@@ -257,7 +285,8 @@ class Scanner:
                                   "(no session)", "orphan", top))
 
         jobs = [j for j in jobs
-                if j.age >= min_age and self._self not in j.pids and not ignored(j)]
+                if j.age >= min_age and self._self not in j.pids and not ignored(j)
+                and not any(RUNWATCH_SELF.search(infos[p]["cmd"]) for p in j.pids if p in infos)]
         jobs.sort(key=lambda j: j.started)
         return jobs
 
