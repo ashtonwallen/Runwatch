@@ -125,3 +125,18 @@ def test_codex_tool_runtimes_are_not_jobs(scanner, monkeypatch):
 ])
 def test_titles_name_the_script(cmd, title):
     assert scan._title({"cmdline": cmd.split(), "name": cmd.split()[0]}) == title
+
+
+def test_sleep_in_a_bash_wait_loop_is_not_an_orphan(scanner, monkeypatch):
+    loop = ("bash -c eval 'until grep -q DONE f; do sleep 60; done' < /dev/null "
+            "&& pwd -P >| /tmp/claude-4eaa-cwd")
+    sleep = proc(30, 999, "sleep.exe", r"C:\Program Files\Git\usr\bin\sleep.exe 60", 20, SIM)
+    sleep["exe"] = r"C:\Program Files\Git\usr\bin\sleep.exe"
+    jobs = run(scanner, monkeypatch, [
+        proc(1, 0, "claude.exe", "claude.exe", 7200),
+        proc(2, 1, "bash.exe", loop, 600, SIM),
+        sleep,
+    ])
+    assert len(jobs) == 1
+    assert jobs[0].kind == "shell"
+    assert jobs[0].title == "Wait loop"

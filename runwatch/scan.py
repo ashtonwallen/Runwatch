@@ -28,7 +28,11 @@ SHELLS = {
     "chcp.com", "tail.exe", "tee.exe", "head.exe", "timeout.exe",
 }
 PIPE_TOOLS = {"grep.exe", "sed.exe", "awk.exe", "gawk.exe", "cat.exe", "sort.exe", "uniq.exe",
-              "wc.exe", "xargs.exe", "cut.exe", "tr.exe"}
+              "wc.exe", "xargs.exe", "cut.exe", "tr.exe", "sleep.exe"}
+# Git Bash's own programs. Each command in a bash loop is started through a fork
+# process that exits at once, so these always look parentless.
+MSYS_TOOL = re.compile(r"[\\/]Git[\\/](usr[\\/])?bin[\\/]", re.I)
+LOOP = re.compile(r"\b(until|while|for)\b")
 MCP_APPS = re.compile(r"godot|blender", re.I)
 RUNWATCH_SELF = re.compile(r"-m runwatch (tray|board)")
 CODEX_BOOT = 60  # seconds after a Codex server starts during which its children are its own helpers
@@ -304,6 +308,15 @@ class Scanner:
                 (w for w in wrappers if 0 <= t - infos[w]["create_time"] <= 3),
                 key=lambda w: infos[w]["create_time"], default=None,
             )
+            if owner is None and MSYS_TOOL.search(info.get("exe") or info["cmd"]):
+                # A later step of a long-running bash command (say a `sleep 60`
+                # in a wait loop): it belongs to the live tool call in the same folder.
+                cwd = self._cwd(info)
+                owner = max(
+                    (w for w in wrappers
+                     if infos[w]["create_time"] <= t and self._cwd(infos[w]) == cwd),
+                    key=lambda w: infos[w]["create_time"], default=None,
+                )
             if owner is not None:
                 wrappers[owner][1].extend(tree)
             else:
@@ -320,8 +333,12 @@ class Scanner:
                     label = _bash_label(infos[p]["cmd"])
                     if label:
                         break
-            jobs.append(self._job(infos, wpid, tree, label or _proc_label(infos[top]),
-                                  session, "shell", top))
+            job = self._job(infos, wpid, tree, label or _proc_label(infos[top]),
+                            session, "shell", top)
+            if label and infos[top]["name"] in PIPE_TOOLS:
+                # The busiest process is only a sleep or grep; name the command instead.
+                job.title = "Wait loop" if LOOP.search(label) else label.split()[0]
+            jobs.append(job)
 
         for tree in orphans:
             work = [p for p in tree if infos[p]["name"] not in SHELLS]
