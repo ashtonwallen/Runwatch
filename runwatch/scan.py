@@ -18,6 +18,8 @@ from pathlib import Path
 
 import psutil
 
+from . import startup
+
 PROJECT_ROOTS = [
     Path(r"D:\Projects"),
     Path.home() / "Documents" / "Projects",
@@ -50,6 +52,8 @@ WHY = {
     "mcp": "Opened by an MCP server ({session})",
     "codex": "Started by Codex",
     "orphan": "Orphan: whatever started it has exited, so nothing will stop it",
+    "startup": "Starts with Windows ({session})",
+    "app": "App with an open window (its launcher has exited)",
 }
 
 
@@ -60,7 +64,7 @@ class Job:
     label: str
     project: str
     session: str
-    kind: str  # "shell", "mcp", "codex" or "orphan"
+    kind: str  # "shell", "mcp", "codex", "startup", "app" or "orphan"
     started: float
     pids: list[int] = field(default_factory=list)
     cpu: float = 0.0
@@ -340,6 +344,7 @@ class Scanner:
                 job.title = "Wait loop" if LOOP.search(label) else label.split()[0]
             jobs.append(job)
 
+        windows: set[int] | None = None
         for tree in orphans:
             work = [p for p in tree if infos[p]["name"] not in SHELLS]
             if not work:
@@ -348,8 +353,20 @@ class Scanner:
             cwd = self._cwd(infos[top])
             if not cwd or not any(_inside(cwd, r) for r in PROJECT_ROOTS):
                 continue
-            jobs.append(self._job(infos, tree[0], tree, _proc_label(infos[top]),
-                                  "(no session)", "orphan", top))
+            # Its parent is gone, but that doesn't make it a leftover: services from
+            # the Startup folder and apps opened from a launcher both look like this.
+            kind, session = "orphan", "(no session)"
+            source = startup.match(cwd, infos[top]["cmd"])
+            if source is None and infos[tree[0]]["create_time"] - startup.boot_time() < startup.LOGIN_WINDOW:
+                source = "login"
+            if source is not None:
+                kind, session = "startup", source
+            else:
+                if windows is None:
+                    windows = startup.windowed_pids()
+                if windows & set(tree):
+                    kind = "app"
+            jobs.append(self._job(infos, tree[0], tree, _proc_label(infos[top]), session, kind, top))
 
         jobs = [j for j in jobs
                 if j.age >= min_age and self._self not in j.pids and not ignored(j)

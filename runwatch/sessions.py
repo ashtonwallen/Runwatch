@@ -21,6 +21,7 @@ from pathlib import Path
 
 APP_DIR = Path(os.environ.get("APPDATA", "")) / "Claude" / "claude-code-sessions"
 DISMISS_FILE = Path(os.environ.get("APPDATA", "")) / "Runwatch" / "dismissed.json"
+PIN_FILE = Path(os.environ.get("APPDATA", "")) / "Runwatch" / "back_burner.json"
 TRANSCRIPTS = Path.home() / ".claude" / "projects"
 TAIL_BYTES = 400_000
 WORKING_WINDOW = 120  # transcript written this recently → a turn is live
@@ -39,7 +40,10 @@ SESSION_ID = re.compile(r"^local_[0-9a-f-]{36}$")
 CODEX_ID = re.compile(r"^codex_[0-9a-f-]{36}$")
 
 # status → sort order on the board
-STATUSES = ["needs", "unread", "working", "review", "done", "interrupted", "stale", "archived"]
+STATUSES = ["needs", "unread", "working", "pinned", "review", "done", "interrupted", "stale", "archived"]
+# A pinned session sits in "Back burner" while it's quiet. If it asks something,
+# has an unread reply or is working, it shows there instead, then comes back.
+PIN_OVERRIDES = ("done", "stale", "archived")
 
 
 @dataclass
@@ -61,6 +65,7 @@ class Session:
     scheduled: str  # scheduled task id, if this is one run of a recurring task
     runs: int = 1  # how many runs of that task are folded into this card
     agent: str = "claude"  # "claude" or "codex"
+    pinned: bool = False  # in "Back burner"
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -338,6 +343,12 @@ def load_sessions() -> list[Session]:
     from .codex import load_threads  # local import: codex.py builds on this module
     sessions.extend(load_threads())
 
+    pins = set(_load_pins())
+    for s in sessions:
+        s.pinned = s.id in pins
+        if s.pinned and s.status in PIN_OVERRIDES:
+            s.status = "pinned"
+
     # A recurring task (morning brief, watchdog) makes a session per run; keep the
     # newest run of each and count the rest.
     latest: dict[str, Session] = {}
@@ -380,6 +391,25 @@ def dismiss(session_id: str) -> bool:
     d[session_id] = key
     DISMISS_FILE.parent.mkdir(parents=True, exist_ok=True)
     DISMISS_FILE.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    return True
+
+
+def _load_pins() -> list[str]:
+    try:
+        return list(json.loads(PIN_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return []
+
+
+def pin(session_id: str, on: bool = True) -> bool:
+    """Add a session to "Back burner", or take it out."""
+    if not (SESSION_ID.match(session_id) or CODEX_ID.match(session_id)):
+        return False
+    pins = [p for p in _load_pins() if p != session_id]
+    if on:
+        pins.append(session_id)
+    PIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PIN_FILE.write_text(json.dumps(pins, indent=1), encoding="utf-8")
     return True
 
 

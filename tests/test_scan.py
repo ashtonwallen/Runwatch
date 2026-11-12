@@ -37,6 +37,9 @@ SIM = r"D:\Projects\Simulations\Test"
 def scanner(monkeypatch):
     s = scan.Scanner()
     monkeypatch.setattr(scan, "ignore_patterns", lambda: [])
+    monkeypatch.setattr(scan.startup, "match", lambda cwd, cmd: None)
+    monkeypatch.setattr(scan.startup, "boot_time", lambda: 0.0)
+    monkeypatch.setattr(scan.startup, "windowed_pids", lambda: set())
     return s
 
 
@@ -140,3 +143,16 @@ def test_sleep_in_a_bash_wait_loop_is_not_an_orphan(scanner, monkeypatch):
     assert len(jobs) == 1
     assert jobs[0].kind == "shell"
     assert jobs[0].title == "Wait loop"
+
+
+def test_startup_service_is_not_an_orphan(scanner, monkeypatch):
+    monkeypatch.setattr(scan.startup, "match",
+                        lambda cwd, cmd: "Homebase PC agent" if cwd == SIM else None)
+    jobs = run(scanner, monkeypatch, [proc(40, 999, "python.exe", "python -m homebase.pc_agent", 600, SIM)])
+    assert [(j.kind, j.why) for j in jobs] == [("startup", "Starts with Windows (Homebase PC agent)")]
+
+
+def test_windowed_app_is_not_an_orphan(scanner, monkeypatch):
+    monkeypatch.setattr(scan.startup, "windowed_pids", lambda: {41})
+    jobs = run(scanner, monkeypatch, [proc(41, 999, "python.exe", "python -m sdrmt", 600, SIM)])
+    assert [j.kind for j in jobs] == ["app"]

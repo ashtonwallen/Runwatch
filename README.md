@@ -10,7 +10,9 @@ Left-click the tray icon, or open http://127.0.0.1:17851. Claude desktop session
 
 - **Needs you**: asked something you haven't looked at yet.
 - **Unread**: finished since you last opened it.
-- **Working**, **Ready to review**, **Done**.
+- **Working**.
+- **Back burner**: sessions you parked to get back to later. Stays there while quiet; shows under Needs you or Unread if it replies.
+- **Ready to review**, **Done**.
 - **Interrupted**: stopped mid-turn, usually a crash.
 - **Stale**: idle 3+ days. **Archived**.
 
@@ -35,7 +37,7 @@ uv run pytest                   # scanner tests
 - Anything still alive under a Claude session's Bash or PowerShell tool call, older than 15s (`--min-age`).
 - Anything Codex's app-server, exec-server or sandbox service started after its first minute, except its own tool helpers (JS REPL, computer use, plugins, MCP servers).
 - Godot or Blender launched by an MCP server.
-- Orphans: processes whose parent died and whose working folder is under `D:\Projects` or `Documents\Projects`.
+- Parentless processes whose working folder is under `D:\Projects` or `Documents\Projects`. Labelled **Starts with Windows** if a Startup shortcut, Run key or logon task points at its folder (or it started within 5 minutes of boot), **App** if it has a window, otherwise **Orphan**.
 
 Each job shows a short name (the script or project it runs), its full command, and where it came from. Orphans are flagged: nothing will stop them.
 

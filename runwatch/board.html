@@ -8,7 +8,7 @@
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6d6a63; --line: #e4e1da;
     --hover: #f0eee9; --chip: #efece6;
-    --needs: #d9480f; --working: #1971c2; --review: #9c36b5; --done: #2f9e44;
+    --pinned: #0c8599; --needs: #d9480f; --working: #1971c2; --review: #9c36b5; --done: #2f9e44;
     --interrupted: #e8a10b; --stale: #a3a09a; --archived: #c4c1ba; --hot: #e03131;
     --unread: #0c8599;
   }
@@ -16,7 +16,7 @@
     :root:not([data-theme="light"]) {
       --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b988f; --line: #2f2e2b;
       --hover: #272724; --chip: #2b2a27;
-      --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
+      --pinned: #3bc9db; --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
       --interrupted: #fcc419; --stale: #77746d; --archived: #55534e; --hot: #ff6b6b;
       --unread: #3bc9db;
     }
@@ -24,7 +24,7 @@
   :root[data-theme="dark"] {
     --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b988f; --line: #2f2e2b;
     --hover: #272724; --chip: #2b2a27;
-    --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
+    --pinned: #3bc9db; --needs: #ff7a3d; --working: #4dabf7; --review: #da77f2; --done: #51cf66;
     --interrupted: #fcc419; --stale: #77746d; --archived: #55534e; --hot: #ff6b6b;
     --unread: #3bc9db;
   }
@@ -123,6 +123,7 @@ const GROUPS = [
   ["needs", "Needs you"],
   ["unread", "Unread"],
   ["working", "Working"],
+  ["pinned", "Back burner"],
   ["review", "Ready to review"],
   ["done", "Done"],
   ["interrupted", "Interrupted"],
@@ -182,6 +183,8 @@ function sessionRow(s) {
         <button class="act primary" data-open="${esc(s.id)}">Open in ${s.agent === "codex" ? "Codex" : "Claude"}</button>
         ${["needs", "unread", "review", "interrupted"].includes(s.status)
           ? `<button class="act" data-dismiss="${esc(s.id)}" title="Move to Done until it replies again">Dismiss</button>` : ""}
+        <button class="act" data-pin="${esc(s.id)}" data-on="${s.pinned ? "" : "1"}"
+          title="${s.pinned ? "Back to its normal group" : "Park it here until you have time to get back to it"}">${s.pinned ? "Take off back burner" : "Put on back burner"}</button>
         <button class="act" data-copy="${esc(s.title)}">Copy title</button>
       </div>
       <div class="meta">${[s.cwd, s.spawned_from && "started from: " + s.spawned_from,
@@ -241,7 +244,7 @@ async function refresh() {
 }
 
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-toggle],[data-open],[data-dismiss],[data-copy],[data-stop],[data-collapse],[data-only]");
+  const t = e.target.closest("[data-toggle],[data-open],[data-dismiss],[data-pin],[data-copy],[data-stop],[data-collapse],[data-only]");
   if (!t) return;
   if (t.dataset.toggle) {
     open.has(t.dataset.toggle) ? open.delete(t.dataset.toggle) : open.add(t.dataset.toggle);
@@ -252,6 +255,10 @@ document.addEventListener("click", async e => {
     t.disabled = true;
     await post("/api/dismiss", { id: t.dataset.dismiss });
     open.delete(t.dataset.dismiss);
+    refresh();
+  } else if (t.dataset.pin) {
+    t.disabled = true;
+    await post("/api/pin", { id: t.dataset.pin, on: !!t.dataset.on });
     refresh();
   } else if (t.dataset.copy) {
     try { await navigator.clipboard.writeText(t.dataset.copy); t.textContent = "Copied"; } catch {}

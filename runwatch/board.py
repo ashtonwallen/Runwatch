@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .scan import Job, Scanner, stop
-from .sessions import dismiss, load_sessions, open_session
+from .sessions import dismiss, load_sessions, open_session, pin
 
 PORT = 17851
 URL = f"http://127.0.0.1:{PORT}/"
@@ -94,6 +94,9 @@ def make_handler(feed: JobFeed, on_change: Callable[[], None] | None = None):
                 return self._json({"ok": ok}, 200 if ok else 400)
             if self.path == "/api/dismiss":
                 ok = dismiss(str(body.get("id", "")))
+                return self._json({"ok": ok}, 200 if ok else 400)
+            if self.path == "/api/pin":
+                ok = pin(str(body.get("id", "")), bool(body.get("on", True)))
                 return self._json({"ok": ok}, 200 if ok else 400)
             if self.path == "/api/stop":
                 job = next((j for j in feed.get() if j.key == body.get("key")), None)

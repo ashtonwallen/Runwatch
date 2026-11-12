@@ -15,6 +15,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions, "APP_DIR", tmp_path / "app")
     monkeypatch.setattr(sessions, "TRANSCRIPTS", tmp_path / "transcripts")
     monkeypatch.setattr(sessions, "DISMISS_FILE", tmp_path / "dismissed.json")
+    monkeypatch.setattr(sessions, "PIN_FILE", tmp_path / "back_burner.json")
     monkeypatch.setattr(codex, "load_threads", lambda: [])
     return app
 
@@ -81,4 +82,17 @@ def test_seen_question_leaves_needs_you(env):
     write(env, SID, **blocked)
     assert status(SID) == "needs"
     write(env, SID, lastFocusedAt=time.time() * 1000, **blocked)
+    assert status(SID) == "done"
+
+
+def test_back_burner_holds_quiet_sessions_only(env):
+    write(env, SID, lastFocusedAt=time.time() * 1000)
+    assert sessions.pin(SID)
+    assert status(SID) == "pinned"
+    blocked = {"postTurnSummary": {"status_category": "blocked", "needs_action": "?"},
+               "postTurnSummaryFor": "a2", "lastAssistantUuid": "a2"}
+    write(env, SID, **blocked)  # it asks something: that wins
+    assert status(SID) == "needs"
+    assert sessions.pin(SID, on=False)
+    write(env, SID, lastFocusedAt=time.time() * 1000)
     assert status(SID) == "done"
