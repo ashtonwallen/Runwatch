@@ -6,8 +6,12 @@ copy its command, ignore it). It never shows notifications.
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
 import subprocess
+import time
+import urllib.request
 import threading
 import webbrowser
 
@@ -147,8 +151,38 @@ class Tray:
         try:
             serve(self.feed, on_change=self.refresh)
         except OSError:
-            pass  # port taken: another Runwatch already serves the board
+            if _runwatch_running():
+                print("Runwatch is already running.")
+                return  # one tray is enough
+            # Something else holds the port: run the tray without the board.
+        self._quit_on_console_close()
         self.icon.run(setup=self._loop)
+
+    def _quit_on_console_close(self) -> None:
+        """Ctrl+C, Ctrl+Break or closing the console window quits the tray cleanly.
+
+        Python's own Ctrl+C handling raises KeyboardInterrupt inside the tray's
+        window callback (a traceback, and the icon left behind). Windows calls
+        this handler on its own thread instead, so it works while the tray waits.
+        """
+        if os.name != "nt":
+            return
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+        def handler(_event):
+            self._quit(self.icon, None)
+            time.sleep(1)  # on console close Windows ends us when this returns
+            return True  # handled: Python never sees it
+        self._console_handler = handler  # keep it alive
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
+
+
+def _runwatch_running() -> bool:
+    try:
+        with urllib.request.urlopen(BOARD_URL + "api/state", timeout=3) as r:
+            return "sessions" in json.load(r)
+    except (OSError, ValueError):
+        return False
 
 
 def run(min_age: float) -> None:

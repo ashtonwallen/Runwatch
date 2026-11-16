@@ -7,6 +7,8 @@ which a page on another site can't send without a CORS preflight we never answer
 from __future__ import annotations
 
 import json
+import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -111,8 +113,26 @@ def make_handler(feed: JobFeed, on_change: Callable[[], None] | None = None):
     return Handler
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    # HTTPServer turns on SO_REUSEADDR, which on Windows lets a second process
+    # bind the same port. Take it exclusively so a second Runwatch gets an error.
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # A browser tab closed mid-response isn't worth a traceback.
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError,
+                                          BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(feed: JobFeed, on_change: Callable[[], None] | None = None) -> ThreadingHTTPServer:
     """Start the board in a background thread and return the server."""
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(feed, on_change))
+    server = _ExclusiveServer(("127.0.0.1", PORT), make_handler(feed, on_change))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
