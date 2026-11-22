@@ -40,7 +40,18 @@ def main() -> int:
     sub.add_parser("board", help="serve the sessions board without the tray")
     k = sub.add_parser("kill", help="stop job N from `list`")
     k.add_argument("n", type=int)
+    dg = sub.add_parser("digest", help="sessions that need you, are unfinished or worth coming back to")
+    dg.add_argument("--days", type=float, default=7, help="how far back counts as recent")
+    dg.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args()
+
+    if args.cmd == "digest":
+        import json
+        from .digest import build, render
+        data = build(args.days)
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore  # Windows console default isn't UTF-8
+        print(json.dumps(data, indent=1, ensure_ascii=False) if args.json else render(data))
+        return 0
 
     if args.cmd == "tray":
         from .tray import run

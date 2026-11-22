@@ -20,6 +20,10 @@ Once you open a session it leaves Needs you. Dismiss moves one to Done until it 
 
 Reads the Claude app's session files (`%APPDATA%\Claude\claude-code-sessions`), Claude transcripts (`~\.claude\projects`), and Codex's thread database and rollouts (`~\.codex`). Read-only. Dismissals live in `%APPDATA%\Runwatch\dismissed.json`.
 
+## Weekly digest
+
+`uv run runwatch digest` lists sessions active in the last week plus anything still flagged: waiting on you, interrupted, ready to review, uncommitted work, back burner. Unlike the board, a question stays flagged after you've glanced at it, until the session takes another turn. Also lists repos with unsaved work and idle sessions never archived. `--days N` changes the window, `--json` is for scripts. The "Weekly session check-in" scheduled task turns it into a note in the Obsidian vault every Sunday.
+
 ## Run
 
 ```powershell
