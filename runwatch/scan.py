@@ -18,12 +18,9 @@ from pathlib import Path
 
 import psutil
 
-from . import startup
+from . import project_roots, startup
 
-PROJECT_ROOTS = [
-    Path(r"D:\Projects"),
-    Path.home() / "Documents" / "Projects",
-]
+PROJECT_ROOTS = project_roots()
 # Plumbing that never counts as a job on its own.
 SHELLS = {
     "bash.exe", "sh.exe", "cmd.exe", "pwsh.exe", "powershell.exe", "conhost.exe",

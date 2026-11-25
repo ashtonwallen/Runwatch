@@ -19,6 +19,8 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import project_roots
+
 APP_DIR = Path(os.environ.get("APPDATA", "")) / "Claude" / "claude-code-sessions"
 DISMISS_FILE = Path(os.environ.get("APPDATA", "")) / "Runwatch" / "dismissed.json"
 PIN_FILE = Path(os.environ.get("APPDATA", "")) / "Runwatch" / "back_burner.json"
@@ -28,7 +30,7 @@ WORKING_WINDOW = 120  # transcript written this recently → a turn is live
 LONG_TOOL = 30 * 60  # mid-turn and idle longer than this → interrupted
 STALE_AFTER = 3 * 86400
 
-ROOTS = [Path(r"D:\Projects"), Path.home() / "Documents" / "Projects"]
+ROOTS = project_roots()
 PROJECT_MARKERS = (".git", "pyproject.toml", "package.json", "project.godot", "Cargo.toml",
                    "go.mod", "CLAUDE.md", "README.md")
 PATH_RE = re.compile(r"(?:[CD]:|/[cd])[\\/]+(?:Users[\\/]+[^\\/]+[\\/]+Documents[\\/]+)?Projects"
